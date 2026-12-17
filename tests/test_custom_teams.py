@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "vendor"))
+
 """User-created teams start as four unnamed slots with profile and prompt setup.
 
 No model, Docker or network. The registry is cleared afterwards so later tests
@@ -11,8 +17,6 @@ import unittest
 from http.server import ThreadingHTTPServer
 
 from backend.config import Config
-from backend.engine import Platform
-from backend.server import TeamHub, make_handler
 from backend.teams import (allows_role_setup, clear_custom_teams, create_custom_team,
                            exam_role_prompt_placeholder, get_team_agents, is_exam_team,
                            list_teams, load_custom_teams)
@@ -27,9 +31,8 @@ class CustomTeamRegistryTests(unittest.TestCase):
 
     def tearDown(self):
         for app in self.apps:
-            app.shutdown()
-            app.wait_for_idle(4)
-            app.repo.close()
+            for team in app.teams.values():
+                team['repo'].close()
         clear_custom_teams()
         self.tmp.cleanup()
 
@@ -69,30 +72,44 @@ class CustomTeamRegistryTests(unittest.TestCase):
         self.assertEqual(stored['teams'][0]['name'], '实验一组')
 
     def test_created_team_accepts_profile_and_prompt(self):
-        created = create_custom_team('可配置小组')
-        config = Config(Path(self.tmp.name) / 'runtime', {'LLM_API_KEY': 'custom-team-test'})
-        config.data_dir = self.config.data_dir / 'teams' / created['id']
-        app = Platform(config, agents=get_team_agents(created['id']), team_id=created['id'])
+        from live.platform import Platform
+        base = Path(self.tmp.name) / 'app'
+        cfg = base / 'config'
+        cfg.mkdir(parents=True)
+        (cfg / '.env').write_text(
+            'LLM_PROVIDER=deepseek\nLLM_BASE_URL=https://api.deepseek.com/v1\n'
+            'LLM_MODEL=deepseek-flash\nLLM_API_KEY=offline-test-key\n', encoding='utf-8')
+        app = Platform(base / 'data', cfg)
         self.apps.append(app)
-        self.assertIn('availableProfiles', app.snapshot())
-        self.assertFalse(app.agents['agent1']['rolePromptInjected'])
+        created = app.create_team('可配置小组', 'custom')
+        snapshot = app.snapshot(created['id'])
+        self.assertIn('availableProfiles', snapshot)
+        self.assertFalse(snapshot['agents']['agent1']['rolePromptInjected'])
         prompt = 'You are the editor for this custom team.'
-        snapshot = app.action({'action': 'set_role_prompts', 'rolePrompts': {
-            'agent1': {'prompt': prompt, 'profile': 'writer'}}})
-        agent = next(item for item in snapshot['agents'] if item['id'] == 'agent1')
+        snapshot = app.set_role_prompts(created['id'], {'agent1': {'prompt': prompt, 'profile': 'writer'}})
+        agent = snapshot['agents']['agent1']
         self.assertEqual(agent['rolePrompt'], prompt)
         self.assertTrue(agent['rolePromptInjected'])
         self.assertEqual(agent['profileIds'], ['writer'])
-        self.assertIn('file.write', [tool['name'] for tool in agent['tools']])
-        self.assertNotIn('code.run', [tool['name'] for tool in agent['tools']])
+        self.assertIn('file.write', agent['tools'])
+        self.assertNotIn('code.run', agent['tools'])
 
 
 class CustomTeamHttpTests(unittest.TestCase):
     def setUp(self):
+        from live.platform import Platform
+        from live.suite import SuiteManager
+        import server
         self.tmp = tempfile.TemporaryDirectory()
-        self.config = Config(Path(self.tmp.name), {'LLM_API_KEY': 'custom-team-http'})
-        self.hub = TeamHub(self.config, platform_factory=Platform)
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.hub))
+        base = Path(self.tmp.name)
+        cfg = base / 'config'
+        cfg.mkdir()
+        (cfg / '.env').write_text(
+            'LLM_PROVIDER=deepseek\nLLM_BASE_URL=https://api.deepseek.com/v1\n'
+            'LLM_MODEL=deepseek-flash\nLLM_API_KEY=offline-test-key\n', encoding='utf-8')
+        self.platform = Platform(base / 'data', cfg)
+        suite = SuiteManager(self.platform, _ROOT / 'fixtures' / 'mid_test')
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(self.platform, suite))
         self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.worker.start()
         self.base = 'http://127.0.0.1:' + str(self.server.server_port)
@@ -101,30 +118,31 @@ class CustomTeamHttpTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.worker.join(2)
-        self.hub.shutdown()
+        for team in self.platform.teams.values():
+            team['repo'].close()
         clear_custom_teams()
         self.tmp.cleanup()
 
     def request(self, path, payload=None):
         import urllib.request
+        headers = {'Host': '127.0.0.1:' + str(self.server.server_port)}
         if payload is None:
-            request = urllib.request.Request(self.base + path)
+            request = urllib.request.Request(self.base + path, headers=headers)
         else:
-            request = urllib.request.Request(self.base + path, data=json.dumps(payload).encode(),
-                headers={'Content-Type': 'application/json', 'X-EvoMAC-Client': '1'})
+            headers['Content-Type'] = 'application/json'
+            headers['X-Crew-Client'] = '1'
+            request = urllib.request.Request(self.base + path, data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(request, timeout=5) as response:
             return json.loads(response.read().decode())
 
     def test_post_creates_a_switchable_blank_team(self):
-        created = self.request('/api/teams', {'name': '界面新建组'})
-        team_id = created['team']['id']
-        self.assertIn(team_id, [item['id'] for item in created['teams']])
-        listed = self.request('/api/teams')
-        self.assertIn(team_id, [item['id'] for item in listed['teams']])
+        created = self.request('/api/teams', {'name': '界面新建组', 'template': 'custom'})
+        team_id = created['id']
+        self.assertTrue(team_id.startswith('custom-'))
         state = self.request('/api/state?team=' + team_id)
-        self.assertEqual(state['teamName'], '界面新建组')
-        self.assertEqual({item['id'] for item in state['agents']}, {'agent1', 'agent2', 'agent3', 'agent4'})
-        self.assertTrue(all(item['rolePromptCustomizable'] for item in state['agents']))
+        self.assertEqual(state['team']['name'], '界面新建组')
+        self.assertEqual(set(state['agents']), {'agent1', 'agent2', 'agent3', 'agent4'})
+        self.assertTrue(all(item['rolePromptCustomizable'] for item in state['agents'].values()))
         self.assertTrue(state['availableProfiles'])
         software = self.request('/api/state?team=software')
         self.assertNotIn('availableProfiles', software)

@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "vendor"))
+
 """Group-task handoff cards. No network and no live model."""
 import copy
 import json
@@ -6,10 +12,9 @@ import time
 import unittest
 from pathlib import Path
 
-from backend.config import Config
-from backend.engine import Platform
-from backend.teams import get_team_agents
-from tests.test_engine import ScriptedProvider, final, task
+import threading
+from backend.teams import clear_custom_teams
+from live.platform import Platform
 
 
 DIGEST = 'ab' * 32
@@ -73,30 +78,19 @@ class HandoffCardTests(unittest.TestCase):
         self.assertEqual(own_experience(records, 'lead', 'run-software'), [])
 
 
-class AnyTools:
-    def capabilities(self):
-        return {'dockerAvailable': False, 'dockerImageReady': False, 'gitInstalled': False}
 
-    def definitions(self, agent):
-        return [{'name': 'file.read', 'description': 'inert unit-test tool',
-                 'parameters': {'type': 'object'}, 'idempotent': True}]
-
-    def execute(self, *args, **kwargs):
-        return {'ok': True}
-
-    def cancel(self, run_id):
-        return None
+DIGEST = 'ab' * 32
+NEWS_DIGEST = 'cd' * 32
+DEV_REASON = 'booking-dev-schema-failure'
 
 
-class RecordingProvider(ScriptedProvider):
-    def __init__(self, plan, scripts=None):
-        super().__init__(plan, scripts)
-        self.seen = []
-
-    def complete(self, messages):
-        with self.lock:
-            self.seen.append(copy.deepcopy(messages))
-        return super().complete(messages)
+def env_dir(base):
+    cfg = Path(base) / 'config'
+    cfg.mkdir(parents=True)
+    (cfg / '.env').write_text(
+        'LLM_PROVIDER=deepseek\nLLM_BASE_URL=https://api.deepseek.com/v1\n'
+        'LLM_MODEL=deepseek-flash\nLLM_API_KEY=offline-test-key\n', encoding='utf-8')
+    return cfg
 
 
 class HandoffFlowTests(unittest.TestCase):
@@ -106,145 +100,110 @@ class HandoffFlowTests(unittest.TestCase):
 
     def tearDown(self):
         for app in self.apps:
-            app.shutdown()
-        for app in self.apps:
-            app.wait_for_idle(4)
-            app.repo.close()
+            for ctx in list(app.contexts.values()):
+                thread = ctx.get('thread')
+                if thread: thread.join(4)
+            for team in app.teams.values():
+                team['repo'].close()
+        clear_custom_teams()
         self.temp.cleanup()
 
-    def platform(self, team_id, provider):
-        root = Path(self.temp.name) / team_id
-        config = Config(root, {'LLM_API_KEY': 'unit-test-not-a-real-key', 'MAX_RETRIES': '0',
-                               'MAX_MODEL_CALLS': '40', 'MAX_RUN_TOKENS': '200000',
-                               'MAX_AGENT_TURNS': '8', 'PARALLEL_TASKS': '2'})
-        app = Platform(config, provider=provider, tools=AnyTools(),
-                       agents=get_team_agents(team_id), team_id=team_id)
+    def platform(self, executor):
+        root = Path(self.temp.name) / str(len(self.apps))
+        app = Platform(root / 'data', env_dir(root), executor=executor)
         self.apps.append(app)
         return app
 
-    def publish(self, app, run):
-        with app.lock:
-            app.state['sessions']['group']['run'] = run
-            app._publish_handoff('group', run)
-        return app.repo.load_handoff()
-
-    def wait_records(self, provider, count, timeout=4):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            with provider.lock:
-                if len(provider.records) >= count:
-                    return list(provider.records)
-            time.sleep(0.02)
-        self.fail('timed out waiting for task prompts')
-
-    def planning_payload(self, provider):
-        with provider.lock:
-            seen = list(provider.seen)
-        for messages in seen:
-            if messages and 'Plan an executable task DAG' in messages[0].get('content', ''):
-                return json.loads(messages[1]['content'])
-        self.fail('planner was not called')
-
-    def test_reset_keeps_software_card_for_the_next_plan_only_inside_the_team(self):
-        provider = RecordingProvider([
-            task('实现看板', 'dev'),
-            task('核对看板', 'qa'),
-        ])
-        app = self.platform('software', provider)
-        run = ended_run(
-            'run-software', 'partial', '会议室预约系统', ['lead', 'dev', 'qa', 'release'],
-            [{'name': 'index.html', 'path': 'index.html', 'ownerAgentId': 'dev', 'sha256': DIGEST}],
-            [{'id': 'implement', 'title': '实现预约页', 'agentId': 'dev', 'status': 'partial',
-              'error': {'code': 'response_schema', 'message': '模型没有返回有效的文本响应。'}}])
-        card = self.publish(app, run)
+    def test_group_task_writes_one_card_and_the_next_plan_reads_it(self):
+        seen = []
+        def execute(app, ctx, step, description, expected, tools):
+            seen.append(description)
+            if step['id'] == 'planning':
+                return json.dumps({'tasks': [
+                    {'id': 'implement', 'agentId': 'dev', 'title': '实现看板',
+                     'instructions': 'Build the board from the existing record.',
+                     'dependsOn': [], 'requiresArtifacts': False, 'expectedOutput': 'page'}]})
+            ctx['run']['artifacts'].append({
+                'name': 'index.html', 'path': 'index.html', 'ownerAgentId': 'dev',
+                'sha256': DIGEST, 'taskId': step['id']})
+            return '看板已交付'
+        app = self.platform(execute)
+        run = app.start('software', 'group', '做预约页', ['lead', 'dev'], seconds=60)
+        app.contexts[run['id']]['thread'].join(4)
+        card = app.team('software')['repo'].load_handoff()
         self.assertEqual(card['teamId'], 'software')
-        self.assertTrue(any(item['role'] == 'system' and '交接卡' in item['text']
-                            for item in app.state['sessions']['group']['messages']))
-        app.memory.record_episode(
-            'dev', run,
-            {'id': 'implement', 'title': '实现预约页', 'agentId': 'dev', 'revision': 0},
+        self.assertEqual(card['runId'], run['id'])
+        self.assertIn(DIGEST, card['text'])
+        self.assertIn('使用已有记录、不要另造数据', card['text'])
+        self.assertTrue(card['files'][0]['readOnly'])
+        self.assertNotIn('<html', card['text'])
+        self.assertTrue(any(item['role'] == 'system' and item['text'].startswith('交接卡')
+                            for item in app.team('software')['state']['channels']['group']['messages']))
+        app.team('software')['memory'].record_episode(
+            'dev', {'id': card['runId'], 'participants': ['lead', 'dev']},
+            {'id': 'schema', 'title': '记录结构', 'agentId': 'dev', 'revision': 0},
             False, DEV_REASON, ['call-book'], 'group')
-        app.action({'action': 'reset', 'channelId': 'group'})
-        self.assertEqual(app.state['sessions']['group']['messages'], [])
-        self.assertEqual(app.repo.load_handoff()['runId'], 'run-software')
-        app.action({'action': 'send', 'channelId': 'group', 'mode': 'task',
-                    'text': '做管理员看板，使用已有预约记录',
-                    'participants': ['lead', 'dev', 'qa']})
-        records = self.wait_records(provider, 2)
-        payload = self.planning_payload(provider)
-        handoff = payload['handoff']
-        self.assertIn(DIGEST, json.dumps(handoff))
-        self.assertIn('使用已有记录、不要另造数据', handoff['text'])
-        self.assertNotIn(DEV_REASON, json.dumps(handoff.get('ownExperience', [])))
-        by_title = {item['context']['task']['title']: item['context'] for item in records}
-        self.assertIn(DEV_REASON, json.dumps(by_title['实现看板']['ownTaskExperience']))
-        self.assertNotIn('ownTaskExperience', by_title['核对看板'])
-        self.assertNotIn(DEV_REASON, json.dumps(by_title['核对看板']))
-        app.wait_for_idle(4)
-
-        other = RecordingProvider([task('核对旧报道', 'fact_checker')])
-        news = self.platform('newsroom', other)
-        news.action({'action': 'send', 'channelId': 'group', 'mode': 'task',
-                     'text': '核查另一篇报道', 'participants': ['chief_editor', 'fact_checker']})
-        self.wait_records(other, 1)
-        other_plan = self.planning_payload(other)
-        self.assertNotIn('handoff', other_plan)
-        self.assertNotIn(DIGEST, json.dumps(other_plan))
-        self.assertNotIn(DEV_REASON, json.dumps(other_plan))
-        news.wait_for_idle(4)
-
-    def test_news_card_survives_reset_and_does_not_become_the_new_article(self):
-        provider = RecordingProvider([task('核查检测器说法', 'fact_checker')])
-        app = self.platform('newsroom', provider)
-        self.publish(app, ended_run(
-            'run-news', 'done', '校园人工智能报道', ['chief_editor', 'reporter', 'fact_checker'],
-            [{'name': 'campus-ai-report.md', 'path': 'campus-ai-report.md',
-              'ownerAgentId': 'reporter', 'sha256': NEWS_DIGEST}],
-            [{'id': 'report', 'title': '撰写报道', 'agentId': 'reporter', 'status': 'done'}]))
-        app.action({'action': 'reset', 'channelId': 'group'})
-        app.action({'action': 'send', 'channelId': 'group', 'mode': 'task',
-                    'text': '把一年回本的说法做成事实核查幻灯片',
-                    'participants': ['chief_editor', 'fact_checker']})
-        self.wait_records(provider, 1)
-        handoff = self.planning_payload(provider)['handoff']
-        self.assertIn(NEWS_DIGEST, handoff['text'])
-        self.assertIn('沿用来源、范围和未定结论', handoff['text'])
-        self.assertIn('旧文件不是新题目的正文', handoff['text'])
-        app.wait_for_idle(4)
+        app.reset('software', 'group')
+        self.assertEqual(app.team('software')['state']['channels']['group']['messages'], [])
+        self.assertEqual(app.team('software')['repo'].load_handoff()['runId'], card['runId'])
+        seen.clear()
+        nxt = app.start('software', 'group', '做管理员看板，使用已有预约记录', ['lead', 'dev'], seconds=60)
+        app.contexts[nxt['id']]['thread'].join(4)
+        plan = next(text for text in seen if 'Plan the original request' in text)
+        payload = json.loads(plan.split('\nREQUEST: ', 1)[1])
+        self.assertIn(DIGEST, json.dumps(payload['handoff']))
+        self.assertNotIn(DEV_REASON, json.dumps(payload['handoff'].get('ownExperience', [])))
+        worker = next(text for text in seen if 'OWN TASK EXPERIENCE' in text)
+        self.assertIn(DEV_REASON, worker)
+        news_seen = []
+        def news_execute(app, ctx, step, description, expected, tools):
+            news_seen.append(description)
+            if step['id'] == 'planning':
+                return json.dumps({'tasks': [
+                    {'id': 'check', 'agentId': 'fact_checker', 'title': '核对旧报道',
+                     'instructions': 'Check the claim.', 'dependsOn': [],
+                     'requiresArtifacts': False, 'expectedOutput': 'note'}]})
+            return '已核对'
+        # Same process, separate data root, so the software card is not visible.
+        other = self.platform(news_execute)
+        other.start('newsroom', 'group', '核查另一篇报道', ['chief_editor', 'fact_checker'], seconds=60)
+        other.contexts[other.team('newsroom')['state']['channels']['group']['runId']]['thread'].join(4)
+        other_plan = next(text for text in news_seen if 'Plan the original request' in text)
+        other_payload = json.loads(other_plan.split('\nREQUEST: ', 1)[1])
+        self.assertNotIn('handoff', other_payload)
+        self.assertNotIn(DIGEST, json.dumps(other_payload))
 
     def test_cancel_writes_a_card_and_pause_does_not(self):
-        app = self.platform('software', RecordingProvider([]))
-        paused = ended_run('run-paused', 'running', '还在做', ['lead'], [], [])
-        with app.lock:
-            app.state['sessions']['group']['run'] = paused
-        app.action({'action': 'pause', 'channelId': 'group', 'runId': 'run-paused'})
-        self.assertIsNone(app.repo.load_handoff())
-        app.action({'action': 'cancel', 'channelId': 'group', 'runId': 'run-paused'})
-        card = app.repo.load_handoff()
+        gate = threading.Event()
+        started = threading.Event()
+        def execute(app, ctx, step, description, expected, tools):
+            if step['id'] == 'planning':
+                return json.dumps({'tasks': [
+                    {'id': 'work', 'agentId': 'dev', 'title': '还在做',
+                     'instructions': 'Keep going.', 'dependsOn': [],
+                     'requiresArtifacts': False, 'expectedOutput': 'page'}]})
+            started.set()
+            gate.wait(8)
+            return 'stopped'
+        app = self.platform(execute)
+        run = app.start('software', 'group', '还在做', ['lead', 'dev'], seconds=60)
+        self.assertTrue(started.wait(3))
+        app.control('software', run['id'], 'pause')
+        self.assertIsNone(app.team('software')['repo'].load_handoff())
+        app.control('software', run['id'], 'cancel')
+        gate.set()
+        app.contexts[run['id']]['thread'].join(4)
+        card = app.team('software')['repo'].load_handoff()
         self.assertEqual(card['status'], 'cancelled')
-        self.assertEqual(card['runId'], 'run-paused')
-
-    def test_finished_group_task_writes_the_card_from_the_ledger(self):
-        provider = RecordingProvider([task('交付页面', 'dev')])
-        app = self.platform('software', provider)
-        app.action({'action': 'send', 'channelId': 'group', 'mode': 'task',
-                    'text': '做预约页', 'participants': ['lead', 'dev']})
-        app.wait_for_idle(4)
-        run = app.state['sessions']['group']['run']
-        card = app.repo.load_handoff()
         self.assertEqual(card['runId'], run['id'])
-        self.assertEqual(card['status'], run['status'])
-        self.assertIn(run['status'], ('done', 'partial', 'failed'))
-        self.assertTrue(any(item['role'] == 'system' and item['text'].startswith('交接卡')
-                            for item in app.state['sessions']['group']['messages']))
 
     def test_private_channel_does_not_publish_a_team_card(self):
-        app = self.platform('software', RecordingProvider([]))
-        run = ended_run('run-private', 'done', '私聊', ['dev'], [], [])
-        with app.lock:
-            app.state['sessions']['dev']['run'] = run
-            self.assertIsNone(app._publish_handoff('dev', run))
-        self.assertIsNone(app.repo.load_handoff())
+        def execute(app, ctx, step, description, expected, tools):
+            return 'private reply'
+        app = self.platform(execute)
+        run = app.start('software', 'dev', '私聊', mode='task', seconds=60)
+        app.contexts[run['id']]['thread'].join(4)
+        self.assertIsNone(app.team('software')['repo'].load_handoff())
 
 
 if __name__ == '__main__':

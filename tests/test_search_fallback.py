@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "vendor"))
+
 """Search discovery remains bounded, truthful and distinct from source reading."""
 from pathlib import Path
 import tempfile

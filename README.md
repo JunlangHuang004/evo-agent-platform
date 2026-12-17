@@ -1,110 +1,86 @@
-# EvoMAC 多智能体协作平台 · 8099 Mid-Test 归档版
+# EvoAgent multi-agent workspace
 
-本分支保存 2026-11-23 **后续轮次收尾修改**，以及手动运行的六项 Mid-Test 最新成果。Software、Newsroom、Fund 分别使用独立团队数据、角色记忆和工作区。
+A local multi-agent workbench with a model-driven planner, dependency scheduler and agent execution loop.
 
-## 本轮六题结果与下载
+This branch contains the experiment in `crewai-midtest-experiment/`. Start all commands below from that directory. Credentials, local databases, generated products and raw benchmark ledgers are excluded from Git. See [repository notes](docs/repository-notes.md) for the snapshot scope and known acceptance limitation.
 
-状态依据实际运行记录；不是教师评分。“任务 done”“候选包 candidate”“正式包 packaged”分别记录，不互相替代。
+## Start the application
 
-| 任务 | 最新结果 | 交付包 | 核心成果与限制 |
-|---|---|---|---|
-| [S1 会议室预约](reports/midtest-8099-20261123/S1/) | done | [正式包 ZIP](reports/midtest-8099-20261123/S1/delivery.zip) | 预约、查询、取消、浏览器本地持久化 |
-| [S2 使用量看板](reports/midtest-8099-20261123/S2/) | partial | [候选包 ZIP](reports/midtest-8099-20261123/S2/delivery.zip) | 已发布核心统计曾通过 11/11 浏览器断言；后续私有修补未重发，独立 QA 和正式发布未完成 |
-| [N1 校园 AI 新闻](reports/midtest-8099-20261123/N1/) | done | [正式包 ZIP](reports/midtest-8099-20261123/N1/delivery.zip) | 报道、newsletter、social 与发布说明 |
-| [N2 检测器事实核查](reports/midtest-8099-20261123/N2/) | done | [最终文章下载包](reports/midtest-8099-20261123/N2/delivery.zip)，平台 candidate | 可下载核查稿；包类型与任务完成状态分开说明 |
-| [F1 模拟投资方案](reports/midtest-8099-20261123/F1/) | 人工标记 done；原始 partial | [正式包 ZIP](reports/midtest-8099-20261123/F1/delivery.zip) | 方案、风险、客户介绍均已产出；仅打包阶段重复审核关联导致原 partial，按用户要求调整并保留审计 |
-| [F2 半导体 HTML 演示](reports/midtest-8099-20261123/F2/) | done | [最终展示包 ZIP](reports/midtest-8099-20261123/F2/delivery.zip)，平台 candidate | 可离线逐页展示的 HTML 幻灯片及说明；不声称已发生平台正式发布 |
+Use Python 3.12 and Docker Desktop. Install the dependencies, prepare both execution images, and add your own DeepSeek key in the local configuration file.
 
-### 每题运行时间
-
-总耗时按原始记录 `finishedAt - startedAt` 计算，包含模型响应、工具执行和人工澄清/等待等墙钟时间；不是纯模型计算时间。表中秒数四舍五入。
-
-| 任务 | 总耗时（含等待） | 日志活动计时 `activeMs` |
-|---|---:|---:|
-| S1 | 15 分 15 秒 | 14 分 01 秒 |
-| S2 | 10 分 28 秒 | 9 分 26 秒 |
-| N1 | 17 分 12 秒 | 13 分 37 秒 |
-| N2 | 8 分 52 秒 | 7 分 48 秒 |
-| F1 | 13 分 31 秒 | 11 分 53 秒 |
-| F2 | 6 分 26 秒 | 6 分 35 秒 |
-
-`activeMs` 是系统原始累计计时，不应直接当成净计算时间；本轮 F2 的活动计时略大于墙钟总耗时，存在计时口径/累计异常，原值保留。对比实际完成速度请使用“总耗时”列。各题原始起止时间戳可在对应 `run-evidence.json` 核对；F1 人工状态调整没有重置其原始运行时间。
-
-[机器可读汇总](reports/midtest-8099-20261123/index.json)。每题目录含已发布产物、ZIP 原件、解压文件、运行/审核/测试证据和截图。`run-evidence.json` 保留导出时原始状态，F1 的人工调整另见 `status-adjustment.json`，未伪造测试或独立验收。
-
-六题取各自最新一次实际运行，不拼接不同尝试的成功片段。S2 的私有、未发布补丁不混入下载包。没有因本次整理重新调用模型跑六题，也没有编辑生成产品的业务代码。
-
-## 产物预览
-
-### S1 · 预约系统
-
-![S1 预约界面](reports/midtest-8099-20261123/S1/preview.png)
-
-### S2 · 管理看板
-
-![S2 样例数据看板](reports/midtest-8099-20261123/S2/preview-demo.png)
-
-图中使用该次已记录测试的合成输入，仅用于展示图表；[空数据原始界面](reports/midtest-8099-20261123/S2/preview.png) 和 [样例来源](reports/midtest-8099-20261123/S2/preview-fixture.json) 一并保留。
-
-### N1 / N2 · 新闻与事实核查
-
-![N1 原文预览](reports/midtest-8099-20261123/N1/preview.png)
-
-![N2 原文预览](reports/midtest-8099-20261123/N2/preview.png)
-
-以上是导出的 Markdown 原文预览，便于阅读，不冒充独立验收截图。
-
-### F1 · 模拟配置方案
-
-![F1 配置表](reports/midtest-8099-20261123/F1/preview.png)
-
-### F2 · 半导体 HTML 演示
-
-![F2 内容页](reports/midtest-8099-20261123/F2/preview-content.png)
-
-## 系统与本版修改
-
-- 使用任务 DAG、显式产物授权和 Docker 工具执行；支持 Software、Newsroom、Fund、Exam 及自设团队。
-- 每个 Agent 独立保存执行经历、候选经验和已确认策略，按团队、角色和会话隔离。记录经验不等于已证明性能提升，需查看实际采用及后续结果。
-- 同组后续任务继承前序已发布快照及上下文；是否真的阅读和使用，须以工具记录为准。S2 会读取 S1 的预约数据接口。
-- 本版新增可配置的 **15＋8 动作预算**，不是测试次数。先给每子任务/修订 15 轮，未以有效 final 完成才追加一次 8 轮，第 23 轮仅允许 final。第 12 轮起提示收尾。
-- 第 20 轮起停止新增网络搜索、抓取与委派。文件制作任务按实际写入/发布回执，提示“先写必需文件→发布→final”，并提供真实路径的顶层发布示例；未产出/发布时停止继续读取和测试，预留格式纠错机会。
-- 文字回复、finalSummary、显式 reviewOf 审核、delivery 子任务不被新增规则强迫写文件；原权限、审核和契约保持有效。
-- 终态不再仅因 delivery 打包子任务缺少第二次独立审核而降级；产品审核、当前文件和包完整性检查仍保留。
-- 最后汇总仍为只读。若规划漏掉实际打包任务，仅靠汇报文字不能生成 ZIP。本版**不包含已回滚的 Fund 强制打包计划校验**。
-
-
-## 启动与配置
-
-需要 Python 3.11+、Docker CLI/daemon 和已构建的浏览器镜像。复制 `.env.example` 为 `.env`，各成员在本地私下填写课程模型密钥和 SerpAPI 密钥。源码、交付包和报告不含这些密钥。
-
-```bash
-cp .env.example .env
-# 编辑 .env，填写 LLM_API_KEY 和 SERPAPI_API_KEY
-# 预先准备 python:3.11-alpine，并构建本机浏览器镜像
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+# First setup only: create the private configuration, then fill LLM_API_KEY.
+cp config-deepseek/.env.example config-deepseek/.env
+# Never commit the key or paste it into messages.
+docker pull python:3.11-alpine
 docker build -t evo-agent-browser:1.64.1 docker/browser
-python -m backend.server --time-only --port 8099
+.venv/bin/python server.py --port 8100
 ```
 
-本轮使用 HKGAI `t2_hkgai-v3_fp8_1m_e7`，compatible 传输、disabled thinking、JSON action 模式；见配置模板。搜索通过 SerpAPI，读取正文仍是独立抓取步骤，可能遇到 403/404 或重定向问题。
+Open http://127.0.0.1:8100. Keep this terminal and Docker Desktop running. The server is local only, without multi-user authentication; do not expose it through a public proxy. Model calls and supported file/web tools can work without Docker, but code execution and browser acceptance require the prepared images and have no host execution fallback.
 
-```dotenv
-AGENT_INITIAL_TURNS=15
-AGENT_EXTRA_TURNS=8
+The local configuration uses `LLM_PROVIDER=deepseek`, `LLM_MODEL=deepseek-flash` and `https://api.deepseek.com/v1`. The live adapter uses non-thinking mode for ordinary work, and low-effort thinking for independent review or repeated tool errors. Every request records its actual mode. This delivery policy differs from the historical non-thinking benchmarks. `LLM_THINKING_MODE` stays `default` because the inherited configuration parser reserves its `disabled` flag for HKGAI. API keys are read locally; they are not sent to the UI, agent tools or Docker. Provider and endpoint validation permit only DeepSeek/HKGAI.
+
+## Use the workbench
+
+- Choose a software, newsroom or investment team, or create a separate team from a template. Edit role prompts, names and allowed tools in **Agent 与记忆**.
+- Use **群聊** for team work and a named agent channel for private conversation. Select participants before a group task. Private messages and memory are excluded from group model context.
+- Send a high-level goal in **执行任务** mode. The planner generates a task graph; agents can communicate and delegate additional specialist work. A normal chat uses a single responder.
+- Answer actual questions and approve or reject exact operations in the workbench. No preset simulated user replies are supplied by the app. Supplements during a run reach subsequent model calls.
+- Inspect actual subtasks, model/tool receipts, recalled memory and independent review. Download individually published artifacts, a ZIP preserving relative runtime paths, or the run's JSON record.
+- Pause at safe model/tool boundaries, resume, cancel, or inspect archived runs. Human waiting and pauses count toward the original wall deadline. After a restart, uncertain operations require an explicit reconciliation note before recovery; an expired run must become a new timed task. Cancelling an interrupted run preserves uncertain-operation records.
+
+The live application uses model-generated plans, bounded delegation and a local execution loop with direct model and tool calls.
+
+## Run the original Mid-Test
+
+In **评测记录**, choose **运行原始 Mid-Test** and a whole-suite wall budget. The application creates fresh teams using the original role prompts, then runs software 1 → 2, newsroom 1 → 2, fund 1 → 2. Task 2 receives its own team's prior artifacts through explicit read-only grants. Open the current case to answer questions and approvals. The timer continues while waiting for people.
+
+Original Markdown fixtures are under `fixtures/mid_test/`; no answer fixtures are supplied. All six cases remain in the denominator, including unstarted cases. Execution completion and independent product acceptance are recorded separately. The UI shows recent team metrics; `/api/state` also includes the subtask completion rate. Suite records are retained under `.platform/suites/` and can be used in a formal performance report.
+
+A real-model sequential six-case attempt was measured on 2026-11-23: **21m21.804s** total, including **4m22.217s** of clarification waiting and **1m29.577s** of operation-approval waiting. All six attempts ended partial/unassessed (execution completion and product pass rate both 0/6). Five cases reached the existing per-case 500,000-token budget; the investment case produced repetitive unexecuted review text and did not publish a review, blocking its remaining work. This is measured attempt time, not the time to successfully deliver all six products. There were 156 real DeepSeek calls and no core source-hash changes during the run. The authorized operator acted as a simulated requester and recorded each actual question, answer, assumption and approval. See `evidence/live-six-20261123-01/timing-report.json` and `human-decisions.jsonl`. Historical parallel experiment times remain separate and cannot establish a speedup for this new application. Memory persistence and reuse are implemented; a controlled memory-on/off evaluation is still needed to claim improved performance.
+
+The evidence paths above refer to operator-local measurement files. They are not included in this source branch; the results stated here remain historical measurements, not a claim that the current six-case suite has passed.
+
+## Delivery recovery after the first live benchmark
+
+`delivery-v8` keeps products in real files and returns short handoff receipts. It preserves real observations when compacting combined Action/Observation messages, carries an authoritative per-agent execution checkpoint, and prioritizes unread current artifacts and the actual review verdict. Local handoff and verdict tools end their steps after the actual publication or review receipt, avoiding an extra response that repeats the product. Current linked source is retained while it fits; duplicate historical reads can be omitted. Re-publishing unchanged bytes in the same task reuses the artifact/version and its valid review. Only an actual failed verdict schedules repair, followed by independent review of the new hashes. Packaging does not need another copy of unchanged source files.
+
+The task budget is 2,500,000 reported tokens / 320 model requests, with a production allowance that preserves 750,000 tokens / 80 requests for independent acceptance. Context is bounded around 115,000 characters including the execution checkpoint. Complete raw evidence remains in the ledger. Higher limits do not replace evidence: no completed file or verdict means the step remains partial, and no successful current-byte test means executable artifacts cannot pass.
+
+The original booking task passed a diagnostic delivery/QA/final-acceptance run after recovery. That run included a pause, runtime revision and operator guidance; its elapsed time is not a clean speed benchmark. The subsequent full frozen-version six-case measurement is kept separately from the original failed run and cancelled diagnostics. See `evidence/target-booking-v4/` and the corresponding new suite evidence.
+
+## Verification evidence
+
+- 35 automated runtime/HTTP/protocol tests cover isolation, immutable publication, stale approvals, review versions, memory, delegation, local Git commit, failure retention and restart reconciliation, plus the measured context/receipt failures, reserved QA budget, real repair/review closure and non-executed promises remaining incomplete.
+- A real DeepSeek task autonomously assigned a Markdown checklist to a developer and an independent review to QA: **8 model calls, 19.808 seconds, product verdict pass**. See `evidence/live-deepseek-smoke.json`. This is a connectivity/interaction check, not a Mid-Test result.
+- Real Docker Chromium exercised the live UI, including a real DeepSeek clarification, its actual UI answer, role editor, private/group isolation, evaluation dialog and 390px layout. See `evidence/browser-ui-check.json` and the screenshots in `evidence/`.
+- A real ToolGateway Docker Python check confirmed no model credentials or host project mount, private per-agent/run paths, read-only imports and disabled network; see `evidence/docker-isolation-check.json`.
+- A local Git commit is tested. Remote GitHub push is implemented with exact commit/remote/branch approval, but has not been exercised against a remote repository in this adaptation.
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+node --check web/app.js
+# Requires the running local server and uses the funded API:
+.venv/bin/python scripts/live_smoke.py
+# Docker Desktop browser check; also makes a real private-channel model request:
+docker run --rm -v "$PWD/tests:/tests:ro" -v "$PWD/evidence:/evidence" evo-agent-browser:1.64.1 node /tests/ui_smoke.cjs
 ```
 
-设 `AGENT_INITIAL_TURNS=0` 关闭新增轮次策略。`--time-only` 保留每任务运行的 30 分钟墙钟总时限，不限制累计调用/Token，但启用上述策略时子任务动作仍受 15＋8 限制。新预算适用于所有新建执行任务，含自设期末测试团队；普通聊天不适用。返工按新修订计轮，总时限不重置。
+## Architecture and course coverage
 
-本地 8099 实际通过独立 Docker 控制器、命名卷和只读配置挂载启动。Windows 用户应使用 Docker/WSL 环境；控制器调用主机 Docker 时，源码、工作区和 browser runner 必须位于主机可见的同路径挂载，不能直接将仅存在于控制器内的 `/source` 传给子容器。不要将 `.runtime`、SQLite、真实 `.env` 或密钥上传仓库。
+See [architecture](docs/architecture.md) for routing, memory, persistence and sandbox behavior, and [requirement coverage](docs/requirements.md) for implementation/evidence boundaries and remaining course submissions. New source comments and technical documents use English; the UI uses Chinese.
 
-## 验证与实际限制
+- `server.py`: localhost HTTP API and static serving.
+- `live/model.py`: local agent execution loop and direct model-provider integration.
+- `live/platform.py`: team/task runtime, HITL, delegation, versioned handoffs, review and memory.
+- `live/suite.py`: original sequential six-case protocol.
+- `web/`: workbench, agent editor and evaluation UI.
+- `vendor/backend/`: snapshotted Evo tool, sandbox, artifact, memory and storage implementations; `provenance.json` records their origin.
+- `.platform/`: ignored local team databases, workspaces, event ledgers and evaluation records.
 
-最近一次收尾修改运行了 31 项相关离线检查，并补充了文字/审核任务边界检查；覆盖写入→错误发布格式→纠正发布→final 的 23 轮链路。完整历史回归并非全绿：原 ZIP 的四角色集成用例也曾出现等待时限/上下文问题，不能用历史 README 的测试总数代替本次验证。
+## Earlier experiment runners
 
-本次归档额外校验包内路径、ZIP 完整性、源码语法和已知密钥扫描，并实际打开导出的 HTML/原文预览生成截图。截图不等于重新完成所有业务验收。S2 仍有独立验收及未发布修补的缺口；F1 的完成标签有明确人工调整；N2/F2 的最终展示下载包仍是平台候选类型。
-
-模拟投资与行业展望产物是课程实验材料，包含来源、时点、预测及证据范围限制，未在归档中重新核验市场事实。请结合原始证据理解，不把流程 done 等同于金融结论正确。
-
-## 历史记录
-
-旧版本的长篇运行记录和设计说明保存在 [历史 README](docs/archive/README-before-8099.md)。其中历轮 R12/R13 结论和测试数量属于历史，不能当作本次六题结果。
+The original CrewAI runners have been removed. The [historical experiment notes](docs/historical-experiments.md) document the earlier configuration and timings.

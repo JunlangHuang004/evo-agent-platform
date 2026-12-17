@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "vendor"))
+
 """Light-touch memory learning: success candidates, auto-confirm, planner view.
 
 These tests cover the behaviour added by ``backend.success_learning`` and the
@@ -154,60 +160,59 @@ class ProposeSuccessMemoryTests(unittest.TestCase):
         self.assertFalse(outcome['applied'])
 
 
-class EnginePlannerExperienceTests(unittest.TestCase):
+
+class PlannerExperienceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.config = Config(Path('.'))
-        self.config.data_dir = Path(self.tmp.name)
-        from backend.engine import Platform
-        from backend.teams import get_team_agents
-        self.platform = Platform(self.config, agents=get_team_agents('default'),
-                                 team_id='default')
+        base = Path(self.tmp.name)
+        cfg = base / 'config'
+        cfg.mkdir()
+        (cfg / '.env').write_text(
+            'LLM_PROVIDER=deepseek\nLLM_BASE_URL=https://api.deepseek.com/v1\n'
+            'LLM_MODEL=deepseek-flash\nLLM_API_KEY=offline-test-key\n', encoding='utf-8')
+        from live.platform import Platform
+        from backend.teams import clear_custom_teams
+        self.clear = clear_custom_teams
+        self.platform = Platform(base / 'data', cfg)
+        self.team = self.platform.team(self.platform.create_team('经验组', 'default')['id'])
 
     def tearDown(self):
-        self.platform.shutdown()
-        self.platform.wait_for_idle(5)
-        self.platform.repo.close()
+        for team in self.platform.teams.values():
+            team['repo'].close()
+        self.clear()
         self.tmp.cleanup()
 
     def _verified(self, agent_id, trigger, lesson):
-        memory = self.platform.memory.propose(
+        memory = self.platform.memory if False else self.team['memory'].propose(
             agent_id, lesson, trigger, 'task-prev', 'run-prev',
             [{'type': 'call', 'id': 'call-prev'}])
-        self.platform.memory.confirm(memory['id'], agent_id, True,
+        self.team['memory'].confirm(memory['id'], agent_id, True,
                                      {'type': 'result', 'id': 'test-fixture'})
         return memory
 
+    def _experience(self, title, participants):
+        ctx = {'team': self.team, 'agents': self.team['state']['agents']}
+        return self.platform._planner_prior_experience(
+            ctx, {'title': title, 'channelId': 'group'}, participants)
+
     def test_planner_experience_includes_verified_memory_for_participant(self):
-        self._verified('executor', 'build booking app',
-                       'Start with storage schema before UI.')
-        experience = self.platform._planner_prior_experience(
-            {'title': 'Build the next booking app', 'channelId': 'group'},
-            ['coordinator', 'executor'])
+        self._verified('executor', 'build booking app', 'Start with storage schema before UI.')
+        experience = self._experience('Build the next booking app', ['coordinator', 'executor'])
         self.assertTrue(experience)
-        titles = [entry['title'] for entry in experience]
-        self.assertTrue(any('Start with storage schema before UI' in title
-                            for title in titles))
+        self.assertTrue(any('Start with storage schema before UI' in entry['title'] for entry in experience))
         for entry in experience:
             self.assertIn('memoryId', entry)
             self.assertIn('confidence', entry)
+            self.assertNotIn('lesson', entry)
 
     def test_planner_experience_empty_without_relevant_memory(self):
-        self.assertEqual(
-            self.platform._planner_prior_experience(
-                {'title': 'Investigate detectors', 'channelId': 'group'},
-                ['coordinator', 'research']),
-            [])
+        self.assertEqual(self._experience('Investigate detectors', ['coordinator', 'research']), [])
 
     def test_planner_experience_ignores_unverified(self):
-        self.platform.memory.propose(
+        self.team['memory'].propose(
             'executor', 'Unconfirmed draft only', 'build booking app',
             'task-a', 'run-a', [{'type': 'call', 'id': 'call-a'}])
-        self.assertEqual(
-            self.platform._planner_prior_experience(
-                {'title': 'build booking app', 'channelId': 'group'},
-                ['executor']),
-            [])
+        self.assertEqual(self._experience('build booking app', ['executor']), [])
 
 
 if __name__ == '__main__':
