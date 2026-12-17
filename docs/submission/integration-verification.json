@@ -1,0 +1,51 @@
+{
+  "selectedSourceCommit": "0c942fa53e697e409f0fc4c2f03941f0a37b0463",
+  "exactSnapshotIntegrationCommit": "ec900ee0e22ae0e360caec445c12c079379a3666",
+  "validatedAtUtc": "2026-12-17T10:46:31.066935+00:00",
+  "environment": {
+    "os": "Linux",
+    "python": "3.12.16",
+    "dependencyImage": "evomac-crewai-local:20261123"
+  },
+  "server": {
+    "httpStatus": 200,
+    "engine": "EvoAgent",
+    "runtimeVersion": "delivery-v9-local-react",
+    "fundedKeyConfigured": false,
+    "sampleScenarios": 3
+  },
+  "dockerBrowser": {
+    "ok": true,
+    "executed": true,
+    "assertionsPassed": 2,
+    "assertionCount": 2,
+    "staticResources": [
+      "index.html",
+      "app.js",
+      "styles.css"
+    ]
+  },
+  "dockerPython": {
+    "ok": true,
+    "exitCode": 0,
+    "output": "sandbox-ok"
+  },
+  "fundedModelCalls": 0,
+  "scope": "Offline regression tests and deployment infrastructure checks, not Mid-Test or Final Test product acceptance.",
+  "offlineRegression": {
+    "command": "python -m unittest discover -s tests -q",
+    "testsRun": 120,
+    "result": "OK",
+    "durationSeconds": 25.52
+  },
+  "uiJavaScriptSyntax": {
+    "command": "node --check web/app.js",
+    "result": "passed"
+  },
+  "selectedSourceKnownCredentialScan": {
+    "scannedSourceFiles": 152,
+    "result": "no known local API key or token matches",
+    "realConfigFilesTracked": false
+  },
+  "applicationDiffFromSelectedSource": []
+}
